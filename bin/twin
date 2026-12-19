@@ -1,0 +1,4 @@
+#!/bin/bash
+# Launcher for the twin harness.
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+LD_PRELOAD= PYTHONPATH="$REPO" exec python3 -m twin.cli "$@"

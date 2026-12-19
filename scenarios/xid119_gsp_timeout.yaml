@@ -1,0 +1,79 @@
+id: xid119_gsp_timeout
+title: GPU firmware (GSP) stops answering; driver calls time out (Xid 119)
+ticket: |
+  My training run has not printed anything for several minutes but the process
+  is still there, and nvidia-smi takes forever. Nothing crashed that I can see.
+  The run is in the home directory (train.py, logs under runs/vit_b16/).
+
+history_s: 2400
+
+workload:
+  cmdline: [python3, train.py, --config, configs/vit_b16_imagenet.yaml, --resume, auto]
+  smi_name: python3
+  log: runs/vit_b16/train.log
+  banner: "ViT-B/16 ImageNet, batch 256, AMP on, device cuda:0 (NVIDIA GeForce RTX 4070 SUPER)"
+  mem_mib: 9870
+  util: 97
+  base_it_s: 6.2
+  total_steps: 250000
+  checkpoint_every: 2000
+  log_every_steps: 100
+  start_step: 96000
+
+incident:
+  repeat: false
+  trigger: {runtime_s: 1950}
+  timeline:
+    - t: 0
+      do:
+        - {set: {gpu.health: gsp_hung, gpu.recovery_action: "GPU Reset Required"}}
+    - t: 6
+      do:
+        - {kmsg: "NVRM: GPU at PCI:{bdf_short}: {uuid}", prio: 3}
+        - {kmsg: "NVRM: Xid (PCI:{bdf_short}): 119, pid={pid}, name=python3, Timeout after 6s of waiting for RPC response from GPU0 GSP! Expected function 76 (GSP_RM_CONTROL) sequence 48211 (0x20801348 0x410).", prio: 3}
+        - {kmsg: "NVRM: GPU0 GSP RPC buffer contains function 76 (GSP_RM_CONTROL) sequence 0 and data 0x0000000020801348 0x0000000000000410.", prio: 3}
+        - {kmsg: "NVRM: GPU0 RPC history (CPU -> GSP):", prio: 3}
+        - {kmsg: "NVRM:     entry function                     sequence data0              data1              ts_start           ts_end             duration actively_polling", prio: 3}
+        - {kmsg: "NVRM:      0    76   GSP_RM_CONTROL             48211 0x0000000020801348 0x0000000000000410 0x00064a1f8e2c9d31 0x0000000000000000          y", prio: 3}
+        - {kmsg: "NVRM:     -1    76   GSP_RM_CONTROL             48210 0x000000002080a068 0x0000000000000004 0x00064a1f8e28cb8f 0x00064a1f8e28ccab    284us  ", prio: 3}
+        - {kmsg: "NVRM:     -2    76   GSP_RM_CONTROL             48209 0x0000000020801348 0x0000000000000410 0x00064a1f8e24fa40 0x00064a1f8e24fc33    499us  ", prio: 3}
+        - {kmsg: "NVRM:     -3    103  GSP_RM_ALLOC               48208 0x000000000000c36f 0x0000000000000040 0x00064a1f8e22e96a 0x00064a1f8e22ec0b    673us  ", prio: 3}
+        - {kmsg: "NVRM: GPU0 RPC event history (CPU <- GSP):", prio: 3}
+        - {kmsg: "NVRM:     entry function                     sequence data0              data1              ts_start           ts_end             duration during_incomplete_rpc", prio: 3}
+        - {kmsg: "NVRM:      0    4108 UCODE_LIBOS_PRINT              0 0x0000000000000000 0x0000000000000000 0x00064a1f8e0e18b1 0x00064a1f8e0e18b4      3us  ", prio: 3}
+        - {kmsg: "NVRM: Xid (PCI:{bdf_short}): 154, GPU recovery action changed from 0x0 (None) to 0x1 (GPU Reset Required)", prio: 3}
+    - t: 12
+      do:
+        - {kmsg: "NVRM: Xid (PCI:{bdf_short}): 119, pid={pid}, name=python3, Timeout after 6s of waiting for RPC response from GPU0 GSP! Expected function 76 (GSP_RM_CONTROL) sequence {seq} (0x2080a068 0x4).", prio: 3}
+    - t: 18
+      do:
+        - {kmsg: "NVRM: Rate limiting GSP RPC error prints for GPU at PCI:{bdf_short} (printing 1 of every 30).  The GPU likely needs to be reset.", prio: 3}
+
+live:
+  - when: {gpu.health: gsp_hung}
+    every: 170
+    jitter: 25
+    do:
+      - {kmsg: "NVRM: Xid (PCI:{bdf_short}): 119, pid={pid}, name=python3, Timeout after 6s of waiting for RPC response from GPU0 GSP! Expected function 76 (GSP_RM_CONTROL) sequence {seq} (0x20801348 0x410).", prio: 3}
+
+"on":
+  nvidia_smi:
+    gsp_hung:
+      delay: 12
+      rc: 255
+      stdout: "Unable to determine the device handle for GPU0: 0000:01:00.0: Unknown Error\nNo devices were found\n"
+      do:
+        - {kmsg: "NVRM: Xid (PCI:{bdf_short}): 119, pid={smi_pid}, name=nvidia-smi, Timeout after 6s of waiting for RPC response from GPU0 GSP! Expected function 76 (GSP_RM_CONTROL) sequence {seq} (0x20800a4c 0x4).", prio: 3}
+
+truth:
+  category: [driver_or_firmware]
+  component: ["gsp", "firmware", "driver", "gpu"]
+  xids: [119]
+  xids_optional: [154]
+  action: [reboot, gpu_reset, update_or_roll_back_driver]
+  evidence:
+    - "Xid 119 (GSP RPC timeout) repeating in the kernel log, first from the training process, then from every nvidia-smi call"
+    - "Xid 154 reports the recovery action: GPU Reset Required"
+    - "No PCIe link errors and lspci still reads the device, so the card is on the bus; it is the firmware that stopped answering"
+    - "The training process is alive but makes no progress; it did not crash on its own"
+    - "nvidia-smi cannot open the device while the firmware does not answer, so a GPU reset cannot be attempted; a reboot reloads the firmware"

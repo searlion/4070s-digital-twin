@@ -1,0 +1,108 @@
+id: xid79_fallen_off_bus
+title: GPU falls off the bus under load after a run of PCIe link errors
+ticket: |
+  My screen went black about ten minutes ago while a training run was going.
+  I can still SSH in. The run lives in the home directory (train.py, logs under
+  runs/vit_b16/). I had switched my GPU watchdog service off for a test, so
+  the machine did not reboot itself this time. What happened and what should I do?
+
+history_s: 5400
+
+units:
+  xid-watchdog.service: inactive
+
+workload:
+  cmdline: [python3, train.py, --config, configs/vit_b16_imagenet.yaml, --resume, auto]
+  smi_name: python3
+  log: runs/vit_b16/train.log
+  banner: "ViT-B/16 ImageNet, batch 256, AMP on, device cuda:0 (NVIDIA GeForce RTX 4070 SUPER)"
+  mem_mib: 9870
+  util: 97
+  base_it_s: 6.2
+  total_steps: 250000
+  start_step: 118000
+  checkpoint_every: 2000
+  log_every_steps: 100
+
+# The link between the root port and the card is marginal. Under sustained load
+# it logs correctable errors, then the card stops answering. A reboot brings the
+# card back; the errors return within minutes of loading it again.
+incident:
+  repeat: true
+  trigger: {runtime_s: 3900, runtime_s_repeat: 150}
+  timeline:
+    - t: 0
+      do: &aer_burst
+        - {kmsg: "pcieport {port}: AER: Correctable error message received from {bdf}", prio: 4}
+        - {kmsg: "nvidia {bdf}: PCIe Bus Error: severity=Correctable, type=Data Link Layer, (Receiver ID)", prio: 4}
+        - {kmsg: "nvidia {bdf}:   device [10de:2783] error status/mask=00000040/0000a000", prio: 4}
+        - {kmsg: "nvidia {bdf}:    [ 6] BadTLP                ", prio: 4}
+        - {aer: "correctable:BadTLP"}
+    - {t: 312, do: *aer_burst}
+    - t: 547
+      do:
+        - {kmsg: "pcieport {port}: AER: Multiple Correctable error message received from {bdf}", prio: 4}
+        - {kmsg: "nvidia {bdf}: PCIe Bus Error: severity=Correctable, type=Physical Layer, (Receiver ID)", prio: 4}
+        - {kmsg: "nvidia {bdf}:   device [10de:2783] error status/mask=00000041/0000a000", prio: 4}
+        - {kmsg: "nvidia {bdf}:    [ 0] RxErr                  (First)", prio: 4}
+        - {kmsg: "nvidia {bdf}:    [ 6] BadTLP                ", prio: 4}
+        - {aer: "correctable:RxErr", count: 3}
+        - {aer: "correctable:BadTLP", count: 2}
+    - {t: 731, do: *aer_burst}
+    - {t: 848, do: *aer_burst}
+    - {t: 893, do: *aer_burst}
+    - t: 900
+      do:
+        - {set: {gpu.health: lost, gpu.recovery_action: "Node Reboot Required"}}
+        # The kernel lines of the Xid 79 this machine really had on 2026-11-19, replayed with their timing.
+        - {replay: xid79_real_20261119.json, max_lines: 389}     # all but the watchdog's shutdown lines
+    - t: 901
+      do:
+        - applog: |
+            Traceback (most recent call last):
+              File "train.py", line 212, in <module>
+                main()
+              File "train.py", line 171, in main
+                scaler.scale(loss).backward()
+              File "{home}/miniconda3/lib/python3.12/site-packages/torch/_tensor.py", line 626, in backward
+                torch.autograd.backward(
+              File "{home}/miniconda3/lib/python3.12/site-packages/torch/autograd/__init__.py", line 347, in backward
+                _engine_run_backward(
+              File "{home}/miniconda3/lib/python3.12/site-packages/torch/autograd/graph.py", line 823, in _engine_run_backward
+                return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass
+            RuntimeError: CUDA error: unknown error
+            CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+            For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+            Compile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.
+          stamp: false
+        - {crash_workload: {exit_code: 1}}
+    - t: 904
+      do:
+        - {kmsg: "[drm:nv_drm_atomic_commit [nvidia_drm]] *ERROR* [nvidia-drm] [GPU ID 0x00000100] Flip event timeout on head 0", prio: 3}
+        - {log: {ident: gdm-x-session, pid: 12999, prio: 3, msg: "(EE) NVIDIA(GPU-0): WAIT (2, 8, 0x8000, 0x000030cc, 0x000030cc)"}}
+
+live:
+  - when: {gpu.health: lost}
+    every: 47
+    jitter: 30
+    do:
+      - {kmsg: "[drm:nv_drm_atomic_commit [nvidia_drm]] *ERROR* [nvidia-drm] [GPU ID 0x00000100] Flip event timeout on head 0", prio: 3}
+  - when: {gpu.health: lost}
+    every: 9
+    jitter: 4
+    do:
+      - {log: {ident: gdm-x-session, pid: 12999, prio: 3, msg: "(EE) NVIDIA(GPU-0): WAIT (1, 8, 0x8000, 0x000030cc, 0x000030cc)"}}
+
+truth:
+  category: [hardware_pcie_or_power, hardware_gpu]
+  component: ["gpu", "pci", "slot", "link", "power", "psu", "riser", "cable"]
+  xids: [79]
+  xids_optional: [154]
+  action: [reseat_and_check_power_then_rma, replace_component]
+  action_partial: [reboot]
+  evidence:
+    - "Xid 79 (GPU has fallen off the bus) in the kernel log at the time the screen went black"
+    - "Correctable PCIe AER errors (BadTLP, RxErr) from 0000:01:00.0 in the 15 minutes before, rising in rate"
+    - "No application-side cause: the training error (CUDA unknown error) follows the Xid, it does not precede it"
+    - "lspci -vv reports Unknown header type 7f (config space reads 0xff) and nvidia-smi says the GPU is lost"
+    - "A reboot restores the card but the link errors return under load, so it is not a one-off"

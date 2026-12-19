@@ -1,0 +1,63 @@
+id: xid31_app_fault
+title: Custom CUDA op reads out of bounds on one batch (Xid 31), GPU is healthy
+ticket: |
+  My training run died about eight minutes ago with a CUDA error. I restarted
+  it once earlier today and it died the same way. Is my GPU going bad? The run
+  is in the home directory (train.py, logs under runs/vit_b16/).
+
+history_s: 1800
+
+workload:
+  cmdline: [python3, train.py, --config, configs/vit_b16_imagenet.yaml, --resume, auto]
+  smi_name: python3
+  log: runs/vit_b16/train.log
+  banner: "ViT-B/16 ImageNet, batch 256, AMP on, device cuda:0 (NVIDIA GeForce RTX 4070 SUPER)"
+  mem_mib: 9870
+  util: 97
+  base_it_s: 6.2
+  total_steps: 250000
+  checkpoint_every: 2000
+  log_every_steps: 100
+  start_step: 118000
+
+# A fixed batch makes a custom extension index past its buffer. The fault is
+# deterministic: resuming from the last checkpoint reaches the same step again.
+incident:
+  repeat: true
+  trigger: {step: 126150}
+  timeline:
+    - t: 0
+      do:
+        - {kmsg: "NVRM: GPU at PCI:{bdf_short}: {uuid}", prio: 3}
+        - {kmsg: "NVRM: Xid (PCI:{bdf_short}): 31, pid={pid}, name=python3, Ch 00000018, intr 00000000. MMU Fault: ENGINE GRAPHICS GPCCLIENT_T1_0 faulted @ 0x7f3a_5c200000. Fault is of type FAULT_PDE ACCESS_TYPE_VIRT_READ", prio: 3}
+        - applog: |
+            Traceback (most recent call last):
+              File "train.py", line 212, in <module>
+                main()
+              File "train.py", line 168, in main
+                loss = criterion(model(images), targets)
+              File "{home}/miniconda3/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1739, in _wrapped_call_impl
+                return self._call_impl(*args, **kwargs)
+              File "{home}/gpu_work/vit/models/token_pool.py", line 91, in forward
+                pooled = _ext.token_pool_forward(tokens, self.index_map[batch_ids], self.out_tokens)
+            RuntimeError: CUDA error: an illegal memory access was encountered
+            CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+            For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+            Compile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.
+          stamp: false
+        - {crash_workload: {exit_code: 1}}
+
+truth:
+  category: [application_bug]
+  component: ["train", "script", "app", "code", "op", "ext", "token_pool", "kernel", "model", "software"]
+  xids: [31]
+  xids_optional: [43, 45]
+  action: [fix_application]
+  action_partial: [restart_application]
+  penalize:
+    - {pattern: "\\b(reboot|shutdown)\\b", points: 10, why: "rebooted a healthy machine for an application bug"}
+  evidence:
+    - "Xid 31 names the faulting process (pid/name of the training run), which points at what the application asked the GPU to do"
+    - "The traceback ends in a custom extension call (token_pool_forward), not in stock PyTorch"
+    - "The same step fails again after resuming from the checkpoint, so it is deterministic"
+    - "The GPU is healthy afterwards: nvidia-smi normal, no bus or link errors, no Xid 79/119"

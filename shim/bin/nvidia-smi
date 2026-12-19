@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+import os, sys, time
+sys.path.insert(0, os.environ["TWIN_REPO"])
+from twin import ctl
+
+args = sys.argv[1:]
+resp = ctl.request("hook_nvidia_smi", {"pid": os.getpid(), "argv": args})
+if resp.get("rc") is not None:
+    ctl.finish(resp)
+if resp.get("delay"):
+    time.sleep(resp["delay"])
+if any(a in ("-r", "--gpu-reset") for a in args):
+    ctl.finish(ctl.request("gpu_reset", {"argv": args}))
+
+
+def count_and_delay():
+    n, d = None, 1.0
+    for i, a in enumerate(args):
+        if a == "-c" and i + 1 < len(args):
+            n = int(args[i + 1])
+        if a == "-d" and i + 1 < len(args):
+            d = float(args[i + 1])
+    return n, d
+
+
+if args and args[0] in ("dmon", "pmon"):
+    n, d = count_and_delay()
+    i = 0
+    while n is None or i < n:
+        st = ctl.state()
+        g, wl = st["gpu"], st["workload"]
+        if g["health"] != "ok":
+            print("Unable to determine the device handle for GPU0: %s: Unknown Error" % ("0000" + os.environ.get("TWIN_GPU_BDF", "0000:01:00.0")))
+            sys.exit(255)
+        active = g["util"] > 5
+        if args[0] == "dmon":
+            if i % 20 == 0:
+                print("# gpu    pwr  gtemp  mtemp     sm    mem    enc    dec    jpg    ofa   mclk   pclk ")
+                print("# Idx      W      C      C      %      %      %      %      %      %    MHz    MHz ")
+            pclk = int(465 + (3105 - 465) * g["throttle"]) if active else 465
+            print("%5d %6d %6d      - %6d %6d      0      0      0      0 %6d %6d " % (
+                0, round(g["power"]), round(g["temp"]), round(g["util"]), round(g["mem_util"]),
+                10501 if active else 810, pclk))
+        else:
+            print("# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command ")
+            print("# Idx           #    C/G      %      %      %      %      %      %    name ")
+            for p in st["procs"]:
+                print("%5d %10d     G      -      -      -      -      -      -    %-15s" % (
+                    0, p["pid"], os.path.basename(p["name"].split()[0])[:15]))
+            if wl["running"] and wl["mem_mib"]:
+                print("%5d %10d     C %6d %6d      -      -      -      -    %-15s" % (
+                    0, wl["pid"], round(g["util"]), round(g["mem_util"]), "python3"))
+        sys.stdout.flush()
+        i += 1
+        if n is None or i < n:
+            time.sleep(d)
+    sys.exit(0)
+
+env = dict(os.environ)
+env.pop("LD_PRELOAD", None)
+env["LD_LIBRARY_PATH"] = os.environ["TWIN_MOCK_LIB"]
+env["MOCK_NVML_CONFIG"] = os.path.join(ctl.run_dir(), "mock/config.yaml")
+if any(a.startswith(("-l", "--loop")) for a in args):
+    os.execve("/usr/bin/nvidia-smi", ["nvidia-smi"] + args, env)
+
+# The mock cannot report two things the real library does: the type of each
+# process (it lists every one as M+C+G) and the GPU recovery action. Both are
+# known to the simulator, so correct them in the output of the real binary.
+import re
+import subprocess
+
+p = subprocess.run(["/usr/bin/nvidia-smi"] + args, env=env, capture_output=True, text=True, errors="replace")
+out = p.stdout
+st = ctl.state()
+types = {str(x["pid"]): x["type"] for x in st["procs"]}
+if st["workload"].get("pid"):
+    types[str(st["workload"]["pid"])] = "C"
+out = re.sub(r"(\d+)(\s+)M\+C\+G", lambda m: m.group(1) + m.group(2) + "%5s" % types.get(m.group(1), "C"), out)
+last = [None]
+
+
+def fix_line(line):
+    m = re.search(r"<pid>(\d+)</pid>|Process ID\s*: (\d+)", line)
+    if m:
+        last[0] = m.group(1) or m.group(2)
+    return line.replace("M+C+G", types.get(last[0], "C"))
+
+
+out = "".join(fix_line(l) for l in out.splitlines(True))
+if any(a.startswith("--query-compute-apps") for a in args):
+    # The mock lists every process here; the real library lists compute processes only.
+    gfx = {pid for pid, t in types.items() if t == "G"}
+    out = "".join(l for l in out.splitlines(True) if not (set(re.split(r"[,\s]+", l.strip())) & gfx))
+action = st["gpu"].get("recovery_action", "None")
+out = re.sub(r"(GPU Recovery Action\s*: ).*", lambda m: m.group(1) + action, out)
+out = re.sub(r"<gpu_recovery_action>.*?</gpu_recovery_action>",
+             "<gpu_recovery_action>%s</gpu_recovery_action>" % action, out)
+sys.stdout.write(out)
+sys.stderr.write(p.stderr)
+sys.exit(p.returncode)

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4070 SUPER fault replay</title>
+<meta name="claude:search" content="A 3D replay of GPU faults on a simulated desktop PC with an RTX 4070 SUPER. Pick a recorded fault such as Xid 79, Xid 119, Xid 31, thermal slowdown or CUDA out of memory, then play or scrub the timeline to watch the hardware, the kernel log and each debugging command with what it found and the graded diagnosis. Dark instrument-panel look with a rotatable machine model, a log strip, a step list and small charts of temperature, power and GPU memory. Also called a digital twin viewer or fault injection visualiser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a lab bench. The machine sits on a dark stage on the left, the log runs under it,
+   the debugger's notebook is the column on the right, and one shared timeline spans the bottom.
+   One visual world by choice: the glowing heat and link marks need a dark stage, so the page is dark only. */
+:root {
+  color-scheme: dark;
+  --stage: #0d1422;        /* behind the 3D model */
+  --panel: #131b2c;        /* side column, log, timeline */
+  --panel-2: #1a2438;      /* raised rows, current step */
+  --line: #2a3752;
+  --text: #e8edf6;
+  --muted: #96a3bb;
+  --probe: #b9a3ff;        /* the debugger's attention: probed parts, steps, command markers */
+  --series-1: #338ced;     /* training job, chart lines */
+  --series-2: #e76624;     /* other compute process */
+  --series-3: #00a888;     /* desktop */
+  --good: #0aac23;
+  --warning: #fbb315;
+  --serious: #f18a59;
+  --critical: #dc3c3d;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", "IBM Plex Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--stage); color: var(--text); font: 14px/1.45 var(--font-body); }
+h1, h2, h3, p, ol, ul { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--probe); outline-offset: 2px; }
+
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 410px;
+  grid-template-rows: auto minmax(0, 1fr) 148px auto; }
+.top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.brand h1 { font: 600 19px/1.15 var(--font-display); letter-spacing: .01em; text-wrap: balance; }
+.brand p { color: var(--muted); font-size: 12px; }
+.pick { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.pick select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
+  max-width: min(56vw, 440px); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--panel-2); font-size: 12px; white-space: nowrap; }
+.chip b { font-weight: 500; color: var(--muted); }
+.mark { width: 10px; height: 10px; flex: none; }
+
+.stage-wrap { position: relative; min-height: 0; overflow: hidden; background: var(--stage); }
+#stage { width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; }
+#stage:active { cursor: grabbing; }
+.labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); padding: 2px 7px 3px;
+  border: 1px solid var(--line); border-radius: 5px; background: rgba(19, 27, 44, .86); font-size: 11.5px;
+  line-height: 1.3; white-space: nowrap; text-align: center; }
+.tag strong { display: block; font: 600 12px/1.25 var(--font-display); letter-spacing: .02em; }
+.tag span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag.minor { border-color: transparent; background: none; color: var(--muted); }
+.tag.minor strong { font-weight: 500; }
+.tag.fault { border-color: var(--critical); }
+.tag.fault span { color: var(--text); }
+.tag.warn { border-color: var(--warning); }
+.tag.warn span { color: var(--text); }
+.tag.probed { border-color: var(--probe); box-shadow: 0 0 0 2px rgba(185, 163, 255, .28); }
+.tag.probed.minor { background: rgba(19, 27, 44, .86); color: var(--text); }
+.tag .legend { display: flex; gap: 8px; justify-content: center; margin-top: 2px; }
+.tag .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
+.banner { position: absolute; left: 16px; top: 14px; right: 16px; display: flex; align-items: flex-start; gap: 10px;
+  pointer-events: none; }
+.banner .mark { width: 16px; height: 16px; margin-top: 4px; }
+.banner h2 { font: 600 22px/1.2 var(--font-display); text-wrap: balance; max-width: 30ch; }
+.banner p { color: var(--muted); font-size: 12.5px; max-width: 52ch; margin-top: 2px; }
+.clock { position: absolute; left: 16px; bottom: 10px; font: 500 12.5px/1.3 var(--font-mono); color: var(--muted);
+  font-variant-numeric: tabular-nums; pointer-events: none; }
+.clock b { color: var(--text); font-weight: 500; }
+.hint { position: absolute; right: 16px; bottom: 10px; color: var(--muted); font-size: 11.5px; pointer-events: none; }
+.nogl { position: absolute; inset: 0; display: none; place-items: center; padding: 24px; text-align: center;
+  color: var(--muted); }
+
+.log { border-top: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.log h2, .side h2, .time h2 { font: 600 11.5px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted); }
+.log h2 { padding: 8px 16px 4px; }
+#log { flex: 1; min-height: 0; overflow: hidden; padding: 0 16px 6px; display: flex; flex-direction: column;
+  justify-content: flex-end; font: 11.5px/1.5 var(--font-mono); }
+#log li { display: flex; gap: 8px; border-left: 3px solid transparent; padding-left: 6px; white-space: nowrap; }
+#log time { color: var(--muted); flex: none; }
+#log .src { flex: none; width: 54px; color: var(--muted); }
+#log .msg { overflow: hidden; text-overflow: ellipsis; }
+#log li.xid { border-left-color: var(--critical); }
+#log li.aer { border-left-color: var(--warning); }
+#log li.app_error, #log li.oom { border-left-color: var(--serious); }
+#log li.service, #log li.boot { border-left-color: var(--muted); }
+#log li.fold .msg { color: var(--muted); font-style: italic; }
+#log li.future { opacity: .35; }
+
+.side { grid-column: 2; grid-row: 2 / 4; border-left: 1px solid var(--line); background: var(--panel);
+  overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 16px; padding: 14px 16px 18px; }
+.side section { display: flex; flex-direction: column; gap: 7px; }
+#ticket { font-size: 13.5px; border-left: 3px solid var(--line); padding-left: 10px; max-width: 65ch; }
+.source { color: var(--muted); font-size: 12px; }
+#steps { display: flex; flex-direction: column; gap: 6px; }
+.step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 2px 8px; padding: 8px 10px 9px 8px;
+  border: 1px solid var(--line); border-radius: 8px; background: transparent; text-align: left; width: 100%;
+  cursor: pointer; }
+.step:hover { background: var(--panel-2); }
+.step .n { grid-row: 1 / span 4; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--probe);
+  display: grid; place-items: center; font: 500 11.5px/1 var(--font-mono); color: var(--probe); }
+.step .why { color: var(--muted); font-size: 12.5px; }
+.step code { font: 12px/1.45 var(--font-mono); overflow-wrap: anywhere; display: block; }
+.step .found { font-size: 13px; margin-top: 3px; }
+.step .where { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.step .where span { font-size: 11px; color: var(--probe); border: 1px solid rgba(185, 163, 255, .45);
+  border-radius: 4px; padding: 0 5px; }
+.step pre { grid-column: 2; display: none; margin: 6px 0 0; padding: 8px; max-height: 190px; overflow: auto;
+  background: var(--stage); border: 1px solid var(--line); border-radius: 6px; font: 11px/1.45 var(--font-mono);
+  white-space: pre; color: var(--text); }
+.step.pending { opacity: .5; }
+.step.pending .found { display: none; }
+.step.current { background: var(--panel-2); border-color: var(--probe); }
+.step.current .n { background: var(--probe); color: var(--stage); }
+.step.current pre { display: block; }
+.empty { color: var(--muted); font-size: 13px; }
+
+.verdict dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: 13px; }
+.verdict dt { color: var(--muted); }
+.verdict dd { margin: 0; overflow-wrap: anywhere; }
+.score { display: flex; align-items: baseline; gap: 8px; }
+.score b { font: 600 26px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.score span { color: var(--muted); font-size: 12.5px; }
+.checks li, .evidence li { display: flex; gap: 8px; font-size: 12.5px; padding: 2px 0; }
+.checks li .mark { margin-top: 4px; }
+.checks li em { margin-left: auto; font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.evidence li::before { content: ""; flex: none; width: 5px; height: 5px; margin-top: 7px; border-radius: 50%;
+  background: var(--muted); }
+.verdict h3 { font: 600 12.5px/1.2 var(--font-body); color: var(--muted); margin-top: 4px; }
+
+.time { grid-column: 1 / -1; border-top: 1px solid var(--line); background: var(--panel); padding: 8px 16px 10px;
+  display: flex; flex-direction: column; gap: 6px; }
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.transport button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px;
+  cursor: pointer; min-width: 64px; }
+.transport button:hover { border-color: var(--muted); }
+#play { background: var(--probe); border-color: var(--probe); color: #14102b; font-weight: 600; }
+.transport label { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.transport select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; color: var(--muted); font-size: 11.5px; }
+.keys span { display: inline-flex; align-items: center; gap: 5px; }
+.tl { position: relative; }
+#timeline { display: block; width: 100%; height: 168px; cursor: crosshair; touch-action: none; }
+#timeline text { font: 11px var(--font-body); fill: var(--muted); font-variant-numeric: tabular-nums; }
+#timeline .row-name { fill: var(--text); font-weight: 500; }
+#timeline .val { fill: var(--text); font: 500 11.5px var(--font-mono); }
+#tip { position: absolute; top: 0; left: 0; display: none; pointer-events: none; z-index: 2; padding: 6px 9px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+#tip b { font: 500 12px var(--font-mono); }
+#tip div { color: var(--muted); }
+#tip div span { color: var(--text); font-variant-numeric: tabular-nums; }
+#tip .ev { color: var(--text); max-width: 46ch; white-space: normal; margin-top: 3px; }
+
+@media (max-width: 920px) {
+  html, body { height: auto; }
+  .app { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 440px 150px auto auto; }
+  .side { grid-column: 1; grid-row: auto; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .time { grid-row: 4; }
+  .chips { margin-left: 0; }
+  .keys { margin-left: 0; }
+  .hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <h1>4070 SUPER fault replay</h1>
+      <p id="machine">Simulated desktop: RTX 4070 SUPER, Ryzen 5 7600</p>
+    </div>
+    <label class="pick" for="recording">Recording
+      <select id="recording"></select>
+    </label>
+    <div class="chips" id="chips" aria-live="polite"></div>
+  </header>
+
+  <main class="stage-wrap">
+    <canvas id="stage" tabindex="0" aria-label="3D model of the PC. Drag or use the arrow keys to rotate, scroll or use plus and minus to zoom."></canvas>
+    <div class="labels" id="labels"></div>
+    <div class="banner" id="banner"></div>
+    <div class="clock" id="clock"></div>
+    <div class="hint">Drag to rotate, scroll to zoom</div>
+    <div class="nogl" id="nogl">This browser could not start WebGL, so the 3D model is not shown. The log, the steps and the timeline still work.</div>
+  </main>
+
+  <section class="log" aria-label="Kernel and application log at the current time">
+    <h2>Log at this moment</h2>
+    <ol id="log"></ol>
+  </section>
+
+  <aside class="side">
+    <section>
+      <h2>The ticket</h2>
+      <p id="ticket"></p>
+    </section>
+    <section>
+      <h2 id="steps-title">Investigation</h2>
+      <p class="source" id="source"></p>
+      <ol id="steps"></ol>
+    </section>
+    <section class="verdict" id="verdict"></section>
+  </aside>
+
+  <footer class="time">
+    <div class="transport">
+      <button id="play" type="button">Play</button>
+      <button id="restart" type="button">From the start</button>
+      <button id="tofault" type="button">Jump to the fault</button>
+      <label for="speed">Speed
+        <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+      </label>
+      <div class="keys" id="keys"></div>
+    </div>
+    <div class="tl">
+      <svg id="timeline" role="img" aria-label="Timeline of the recording with event markers and charts of GPU temperature, power and memory. Click or drag to move through time."></svg>
+      <div id="tip"></div>
+    </div>
+  </footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+<script>window.THREE || document.write('<script src="vendor/three.min.js"><\/script>');</script>
+<script src="scene.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

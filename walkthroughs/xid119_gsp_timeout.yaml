@@ -1,0 +1,42 @@
+scenario: xid119_gsp_timeout
+title: Xid 119, the GPU's firmware processor stops answering
+source: Reference walkthrough.
+steps:
+  - cmd: tail -n 2 runs/vit_b16/train.log | cut -c1-120; date "+now it is %F %T"
+    why: Check what the job last said, and how long ago.
+    expect: ["it/s"]
+    found: "The last line is minutes old. No error and no traceback: the run is stuck, it has not crashed."
+  - cmd: nvidia-smi; echo "exit code $?"
+    why: Ask the driver how the GPU is.
+    expect: ["exit code 255"]
+    found: "nvidia-smi hangs for 12 seconds and then fails. The driver is waiting for something that does not answer."
+  - cmd: dmesg -T | grep "NVRM. Xid" | cut -c1-210 | tail -n 5
+    why: See what the driver logged.
+    expect: ["\\): 119,", "RPC response from GPU0 GSP"]
+    found: "Xid 119: timeout waiting for an RPC response from the GSP, the firmware processor on the card. First for the training process, then once for every nvidia-smi call, mine included."
+  - cmd: lspci -s 01:00.0; cat /sys/bus/pci/devices/0000:01:00.0/current_link_speed; grep -c -v " 0$" /sys/bus/pci/devices/0000:01:00.0/aer_dev_correctable
+    why: Separate a firmware hang from a card that has left the bus.
+    expect: ["RTX 4070 SUPER|2783", "GT/s"]
+    found: "The card is still on the bus, the link is up and has no errors. The hardware path is intact; the firmware stopped answering."
+  - cmd: sudo nvidia-smi --gpu-reset -i 0; echo "exit code $?"
+    why: Try the lightest recovery first.
+    timeout: 90
+    expect: ["Unknown Error", "exit code 255"]
+    found: "The reset cannot even be attempted: nvidia-smi cannot open the device while the firmware does not answer. That leaves a reboot."
+  - cmd: sudo reboot
+    why: A reboot reloads the GSP firmware. The job is stuck anyway and will resume from its last checkpoint.
+    wait_s: 24
+    found: "The machine goes down and is back about 20 seconds later."
+  - cmd: nvidia-smi --query-gpu=name,temperature.gpu,power.draw --format=csv; dmesg -T | grep -c "NVRM. Xid"
+    why: Confirm the recovery.
+    expect: ["RTX 4070 SUPER", "\\n0\\n"]
+    found: "The GPU answers at once and the new boot has no Xid. If Xid 119 returns, change the driver version: the GSP firmware ships with the driver."
+diagnosis:
+  category: driver_or_firmware
+  component: gsp firmware
+  xids: [119, 154]
+  action: reboot
+  summary: >-
+    The GSP firmware on the GPU stopped answering RPCs (Xid 119), so the training job stalled and nvidia-smi timed out.
+    The card stayed on the bus with a clean link. A GPU reset could not be attempted, so the machine was rebooted,
+    which reloaded the firmware. If it recurs, update or roll back the driver.

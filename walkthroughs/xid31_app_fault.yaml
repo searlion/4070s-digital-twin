@@ -1,0 +1,29 @@
+scenario: xid31_app_fault
+title: Xid 31, a bug in the application's own GPU code
+source: Reference walkthrough.
+steps:
+  - cmd: tail -n 12 runs/vit_b16/train.log | cut -c1-170
+    why: Read the error the job gave.
+    expect: ["token_pool_forward"]
+    found: "The traceback ends in token_pool_forward, a custom CUDA extension of this project. It does not end in stock PyTorch."
+  - cmd: dmesg -T | grep "NVRM. Xid" | cut -c1-200
+    why: See what the driver reported at that moment.
+    expect: ["\\): 31, pid="]
+    found: "Xid 31, a GPU memory page fault. The line names the process: the training run. Xid 31 reports what an application asked the GPU to do."
+  - cmd: python3 train.py --config configs/vit_b16_imagenet.yaml --resume auto 2>&1 | tail -n 5 | cut -c1-170
+    why: Run it again from the last checkpoint to see whether the failure repeats.
+    timeout: 90
+    expect: ["token_pool_forward|CUDA error"]
+    found: "It resumes from the step 126000 checkpoint and dies at step 126150 again. Same step, same call: the failure is deterministic."
+  - cmd: dmesg -T | grep -c "NVRM. Xid"; nvidia-smi --query-gpu=temperature.gpu,memory.used,pcie.link.gen.current --format=csv,noheader; grep -c -v " 0$" /sys/bus/pci/devices/0000:01:00.0/aer_dev_correctable
+    why: Check the GPU's health after two crashes.
+    expect: ["^2\\n"]
+    found: "A second Xid 31 for the new run and nothing else. The GPU answers normally and the link has no errors. The card is fine; the extension's indexing at that batch needs fixing."
+diagnosis:
+  category: application_bug
+  component: training_script custom token_pool extension
+  xids: [31]
+  action: fix_application
+  summary: >-
+    Xid 31 names the training process, the traceback ends in the project's own token_pool_forward extension, and the run fails at
+    exactly step 126150 again after resuming. That is a deterministic bug in the application's GPU code. The GPU is healthy.

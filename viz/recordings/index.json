@@ -1,0 +1,9 @@
+[
+{"id": "cuda_oom_stale_process", "file": "cuda_oom_stale_process.json", "title": "CUDA out of memory because a forgotten notebook holds half the GPU"},
+{"id": "healthy_false_alarm", "file": "healthy_false_alarm.json", "title": "A healthy machine, and a worried owner"},
+{"id": "thermal_throttle", "file": "thermal_throttle.json", "title": "Training at half speed because the GPU cooler cannot keep up"},
+{"id": "xid119_gsp_timeout", "file": "xid119_gsp_timeout.json", "title": "Xid 119, the GPU's firmware processor stops answering"},
+{"id": "xid31_app_fault", "file": "xid31_app_fault.json", "title": "Xid 31, a bug in the application's own GPU code"},
+{"id": "xid79_fallen_off_bus", "file": "xid79_fallen_off_bus.json", "title": "Xid 79, the card drops off the PCIe bus after a run of link errors"},
+{"id": "xid79_watchdog_reboot", "file": "xid79_watchdog_reboot.json", "title": "Xid 79 replayed from this machine's real logs, ending in a watchdog reboot"}
+]

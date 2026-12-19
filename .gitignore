@@ -1,0 +1,10 @@
+# toolchains, third-party checkouts and per-run state are rebuilt or fetched
+.toolchain/
+third_party/
+run/
+__pycache__/
+*.so
+shim/sleeper
+# raw captures identify this machine (GPU UUID, serials, MAC addresses, kernel log)
+captures/
+profiles/*/baseline/

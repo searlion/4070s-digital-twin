@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+import os, sys, time
+sys.path.insert(0, os.environ["TWIN_REPO"])
+from twin import ctl
+
+args = [a for a in sys.argv[1:] if not a.startswith("-")]
+verb = args[0] if args else "list-units"
+if verb in ("reboot", "kexec", "soft-reboot"):
+    ctl.finish(ctl.request("reboot"))
+units = ctl.state().get("units", {})
+named = [a for a in args[1:] if a in units or a + ".service" in units]
+if named and verb in ("status", "is-active", "is-enabled"):
+    unit = named[0] if named[0] in units else named[0] + ".service"
+    if verb == "status":
+        print("○ %s\n     Loaded: loaded (/etc/systemd/system/%s; disabled; preset: enabled)\n     Active: %s (dead)"
+              % (unit, unit, units[unit]))
+    else:
+        print(units[unit] if verb == "is-active" else "disabled")
+    sys.exit(3 if verb != "is-enabled" else 1)
+READ_ONLY = {"status", "show", "cat", "is-active", "is-enabled", "is-failed", "list-units", "list-unit-files",
+             "list-timers", "list-sockets", "list-dependencies", "list-jobs", "get-default", "show-environment", "help"}
+if verb not in READ_ONLY:
+    sys.stderr.write("Failed to %s %s: Access denied (the twin does not model service changes)\n"
+                     % (verb, " ".join(args[1:]) or "unit"))
+    sys.exit(4)
+env = dict(os.environ)
+env["PATH"] = ":".join(p for p in env["PATH"].split(":") if p != os.path.dirname(os.path.abspath(sys.argv[0])))
+os.execvpe("systemctl", ["systemctl"] + sys.argv[1:], env)

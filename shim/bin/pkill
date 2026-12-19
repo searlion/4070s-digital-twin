@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""pkill, pgrep-style matching and killall, limited to the processes the twin owns."""
+import os
+import re
+import signal
+import sys
+
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+sig, full, patterns, i = signal.SIGTERM, False, [], 0
+while i < len(args):
+    a = args[i]
+    if a in ("-f", "--full"):
+        full = True
+    elif a in ("-s", "--signal") and i + 1 < len(args):
+        i += 1
+        v = args[i]
+        sig = int(v) if v.isdigit() else getattr(signal, "SIG" + v.upper().replace("SIG", ""))
+    elif re.fullmatch(r"-\d+", a):
+        sig = int(a[1:])
+    elif re.fullmatch(r"-[A-Z]+", a):
+        sig = getattr(signal, "SIG" + a[1:].replace("SIG", ""), signal.SIGTERM)
+    elif not a.startswith("-"):
+        patterns.append(a)
+    i += 1
+if name == "kill":
+    pids = [int(p) for p in patterns if p.isdigit()]
+    own = set(int(x) for x in open(os.path.join(os.environ["TWIN_RUN"], "pids")).read().split())
+    rc = 0
+    for pid in pids:
+        if pid in own:
+            os.kill(pid, sig)
+        else:
+            sys.stderr.write("kill: (%d): Operation not permitted\n" % pid)
+            rc = 1
+    sys.exit(rc)
+if not patterns:
+    sys.stderr.write("%s: no matching criteria specified\n" % name)
+    sys.exit(2)
+hit = 0
+for pid in open(os.path.join(os.environ["TWIN_RUN"], "pids")).read().split():
+    try:
+        cmd = open("/proc/%s/cmdline" % pid, "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
+        comm = open("/proc/%s/comm" % pid).read().strip()
+    except OSError:
+        continue
+    text = cmd if full else comm
+    ok = (comm == patterns[0] or os.path.basename(cmd.split(" ")[0]) == patterns[0]) if name == "killall" \
+        else re.search(patterns[0], text)
+    if ok:
+        os.kill(int(pid), sig)
+        hit += 1
+if not hit and name == "killall":
+    sys.stderr.write("%s: no process found\n" % patterns[0])
+sys.exit(0 if hit else 1)

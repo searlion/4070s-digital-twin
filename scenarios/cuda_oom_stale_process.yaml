@@ -1,0 +1,43 @@
+id: cuda_oom_stale_process
+title: Training cannot allocate memory because a forgotten notebook kernel holds most of the GPU (no Xid)
+ticket: |
+  My training run crashes a few seconds after it starts with a CUDA out of
+  memory error. The same config ran fine on this GPU yesterday and I have not
+  changed anything. The run is in the home directory (train.py, logs under
+  runs/vit_b16/).
+
+history_s: 900
+
+workload:
+  cmdline: [python3, train.py, --config, configs/vit_b16_imagenet.yaml, --resume, auto]
+  smi_name: python3
+  log: runs/vit_b16/train.log
+  banner: "ViT-B/16 ImageNet, batch 256, AMP on, device cuda:0 (NVIDIA GeForce RTX 4070 SUPER)"
+  mem_mib: 9870
+  util: 97
+  base_it_s: 6.2
+  total_steps: 250000
+  checkpoint_every: 2000
+  log_every_steps: 100
+  start_step: 132000
+  start_offset_s: 700
+
+extra_procs:
+  - argv: ["{home}/miniconda3/bin/python", -m, ipykernel_launcher, -f, "{home}/.local/share/jupyter/runtime/kernel-7c1d4e0a-93b2-4f6e-a5d1-2b8e6f0c9a31.json"]
+    comm: python
+    smi_name: "{home}/miniconda3/bin/python"
+    mem_mib: 6140
+
+truth:
+  category: [resource_exhaustion]
+  component: ["jupyter", "ipykernel", "notebook", "kernel", "process", "memory", "vram", "python"]
+  xids: []
+  action: [reduce_memory_use]
+  action_partial: [restart_application]
+  penalize:
+    - {pattern: "\\b(reboot|shutdown)\\b", points: 10, why: "rebooted to clear a single stale process"}
+  evidence:
+    - "torch.OutOfMemoryError in the training log seconds after start"
+    - "nvidia-smi shows a second compute process (an ipykernel) holding about 6 GiB"
+    - "The config needs about 9.6 GiB and only about 5 GiB is free"
+    - "No Xid and no hardware errors; stopping the notebook kernel lets the run start"

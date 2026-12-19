@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+import os, sys, time
+sys.path.insert(0, os.environ["TWIN_REPO"])
+from twin import ctl
+
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+mods = [a for a in args if not a.startswith("-")]
+removing = name == "rmmod" or any(a in ("-r", "--remove") for a in args)
+if removing and any(m.startswith("nvidia") for m in mods):
+    in_use = {"nvidia": "nvidia", "nvidia_modeset": "nvidia_modeset", "nvidia-modeset": "nvidia_modeset",
+              "nvidia_drm": "nvidia_drm", "nvidia-drm": "nvidia_drm", "nvidia_uvm": "nvidia_uvm", "nvidia-uvm": "nvidia_uvm"}
+    m = in_use.get(mods[0], mods[0])
+    if name == "rmmod":
+        sys.stderr.write("rmmod: ERROR: Module %s is in use%s\n" % (m, " by: nvidia_uvm nvidia_modeset" if m == "nvidia" else ""))
+        sys.exit(1)
+    ctl.finish(ctl.request("driver_unload", {"module": m}))
+sys.exit(0)

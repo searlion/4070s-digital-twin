@@ -1,0 +1,28 @@
+scenario: healthy_false_alarm
+title: A healthy machine, and a worried owner
+source: Reference walkthrough.
+steps:
+  - cmd: nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,utilization.gpu --format=csv
+    why: Reproduce what the owner saw.
+    expect: ["\\n1, \\d, 16, \\d+ %"]
+    found: "Generation 1 at the moment, with all 16 lanes, on a GPU that is doing almost nothing."
+  - cmd: cd /sys/bus/pci/devices/0000:01:00.0; cat current_link_speed max_link_speed; grep -c -v " 0$" aer_dev_correctable aer_dev_fatal aer_dev_nonfatal
+    why: Check the link from the kernel's side, and its error counters.
+    expect: ["2\\.5 GT/s", "16\\.0 GT/s", "correctable:0"]
+    found: "The link can do 16 GT/s and is idling at 2.5 GT/s. Every error counter is zero. The driver lowers the link speed at idle to save power and raises it under load."
+  - cmd: dmesg -T | grep -c "NVRM. Xid"; dmesg -T | grep -iE "nvidia|NVRM" | tail -n 4 | cut -c1-170
+    why: Read the NVIDIA warnings the owner mentioned.
+    expect: ["^0\\n"]
+    found: "No Xid at all. The NVIDIA lines are driver start-up and display messages; none reports a GPU fault."
+  - cmd: nvidia-smi --query-gpu=temperature.gpu,power.draw,memory.used,pstate --format=csv
+    why: Check the remaining vital signs.
+    expect: ["P8"]
+    found: "Idle desktop figures. Nothing is wrong with the card or the slot: no action, and no RMA."
+diagnosis:
+  category: no_fault
+  component: none
+  xids: []
+  action: no_action
+  summary: >-
+    The PCIe link drops to generation 1 when the GPU is idle to save power; it keeps 16 lanes and has no errors.
+    The kernel messages are not faults. Nothing needs to be done.

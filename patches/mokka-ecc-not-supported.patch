@@ -1,0 +1,17 @@
+diff --git a/pkg/gpu/mocknvml/engine/device.go b/pkg/gpu/mocknvml/engine/device.go
+index 954cdda..2cf1b51 100644
+--- a/pkg/gpu/mocknvml/engine/device.go
++++ b/pkg/gpu/mocknvml/engine/device.go
+@@ -1332,6 +1332,12 @@ func (d *ConfigurableDevice) GetVirtualizationMode() (nvml.GpuVirtualizationMode
+ func (d *ConfigurableDevice) GetEccMode() (nvml.EnableState, nvml.EnableState, nvml.Return) {
+ 	current := nvml.FEATURE_DISABLED
+ 	pending := nvml.FEATURE_DISABLED
++	// gpu_sim: a board whose profile declares no ECC mode has no ECC (every
++	// GeForce card). The real library refuses the query and nvidia-smi prints N/A.
++	if c := d.cfg(); c.ECC == nil || (c.ECC.ModeCurrent == "" && c.ECC.ModePending == "") {
++		debugLog("[NVML] nvmlDeviceGetEccMode -> NOT_SUPPORTED (profile declares no ECC mode)\n")
++		return current, pending, nvml.ERROR_NOT_SUPPORTED
++	}
+ 	if c := d.cfg(); c.ECC != nil {
+ 		if c.ECC.ModeCurrent == "enabled" {
+ 			current = nvml.FEATURE_ENABLED

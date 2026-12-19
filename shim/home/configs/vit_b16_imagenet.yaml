@@ -1,0 +1,8 @@
+model: vit_base_patch16_224
+dataset: /data/imagenet
+batch_size: 256
+amp: true
+optimizer: {name: adamw, lr: 3.0e-4, weight_decay: 0.05}
+schedule: {warmup_steps: 10000, total_steps: 250000}
+checkpoint_every: 2000
+output: runs/vit_b16

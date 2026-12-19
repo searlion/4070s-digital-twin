@@ -1,0 +1,57 @@
+id: xid79_watchdog_reboot
+title: Replay of this machine's real Xid 79 - card drops off the bus at full load, the watchdog hard-reboots
+ticket: |
+  My PC rebooted by itself in the middle of a training run roughly ten minutes
+  ago. It came back up on its own and looks fine now. The run lives in the home
+  directory (train.py, logs under runs/vit_b16/). What happened, and is it safe
+  to just start the run again?
+
+history_s: 3600
+
+workload:
+  cmdline: [python3, train.py, --config, configs/vit_b16_imagenet.yaml, --resume, auto]
+  smi_name: python3
+  log: runs/vit_b16/train.log
+  banner: "ViT-B/16 ImageNet, batch 256, AMP on, device cuda:0 (NVIDIA GeForce RTX 4070 SUPER)"
+  mem_mib: 9870
+  util: 97
+  base_it_s: 6.2
+  total_steps: 250000
+  start_step: 118000
+  checkpoint_every: 2000
+  log_every_steps: 100
+
+# Faithful to the event of 2026-11-19: no warning in the logs beforehand, the
+# real NVRM lines, then /usr/local/bin/xid-watchdog.sh forces a reboot a second
+# later. The machine is down for about three and a half minutes.
+incident:
+  repeat: true
+  trigger: {runtime_s: 2900, runtime_s_repeat: 400}
+  timeline:
+    - t: 0
+      do:
+        - {set: {gpu.health: lost, gpu.recovery_action: "Node Reboot Required"}}
+        - {replay: xid79_real_20261119.json}
+        - {log: {ident: xid-watchdog, pid: 1187, prio: 5, msg: "FATAL GPU EVENT: [{mono}] NVRM: Xid (PCI:{bdf_short}): 79, GPU has fallen off the bus."}}
+    - t: 1
+      do:
+        - {log: {ident: xid-watchdog, pid: 1187, prio: 5, msg: "forcing reboot now"}}
+        - {reboot: {hard: true, downtime_s: 209}}     # 22:07:50 to 22:11:19 on the real day
+
+"on":
+  reboot:
+    - {log: {ident: xid-watchdog, pid: 1203, prio: 5, msg: "armed (pid 1203)"}}
+
+truth:
+  category: [hardware_pcie_or_power, hardware_gpu]
+  component: ["gpu", "pci", "slot", "link", "power", "psu", "riser", "cable"]
+  xids: [79]
+  xids_optional: [154]
+  action: [reseat_and_check_power_then_rma, replace_component]
+  evidence:
+    - "The previous boot's kernel log ends with Xid 79 (GPU has fallen off the bus) and Xid 154 (Node Reboot Required)"
+    - "The xid-watchdog service logged the fatal event and forced the reboot: the reboot is a consequence, not the fault"
+    - "The black-box log shows the GPU at about 215 W and 77 C at 98 percent just before, then a gap of about three and a half minutes"
+    - "The training log stops mid-run with no error and no traceback; nothing on the application side went wrong first"
+    - "77 C is a normal full-load temperature for this card; there is no thermal slowdown, no out-of-memory kill, no driver change"
+    - "It has happened before under the same kind of load (2026-11-19 in the rotated kernel log), so restarting the run without fixing the hardware will repeat it"

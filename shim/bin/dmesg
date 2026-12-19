@@ -1,0 +1,7 @@
+#!/bin/bash
+# The kernel ring buffer of the simulated machine, formatted by the real dmesg.
+args=()
+for a in "$@"; do
+  case "$a" in -w|-W|--follow|--follow-new|-C|-c|--clear|--read-clear) ;; *) args+=("$a") ;; esac
+done
+LD_PRELOAD= exec /usr/bin/dmesg -F "$TWIN_RUN/dmesg.log" "${args[@]}"

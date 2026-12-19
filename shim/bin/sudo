@@ -1,0 +1,13 @@
+#!/bin/bash
+# The twin's shell already has the rights it needs; run the command as given.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -u|-g|-C|-h|-p|-r|-t|-U|-D) shift 2 ;;
+    --) shift; break ;;
+    -*) shift ;;
+    *=*) export "$1"; shift ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 0 ] && exit 0
+exec "$@"

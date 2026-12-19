@@ -1,0 +1,50 @@
+scenario: xid79_fallen_off_bus
+title: Xid 79, the card drops off the PCIe bus after a run of link errors
+source: Condensed from the blind test agent's session (20 commands, graded 100 of 100), plus the reboot it chose not to do.
+steps:
+  - cmd: nvidia-smi; echo "exit code $?"
+    why: Start with the driver's own view of the GPU.
+    expect: ["GPU is lost", "exit code 15"]
+    found: "The driver cannot reach the card at all: GPU is lost, exit code 15."
+  - cmd: dmesg -T | grep -E "NVRM. Xid|AER. |fallen off" | cut -c1-150 | tail -n 12
+    why: See what the kernel logged around the time the screen went black.
+    expect: ["Xid \\(PCI:0000:01:00\\): 79", "AER: (Multiple )?Correct"]
+    found: "Corrected PCIe errors from the GPU's address begin 15 minutes earlier and come faster each time. Then Xid 79, the GPU has fallen off the bus, and Xid 154, node reboot required."
+  - cmd: lspci -vv -s 01:00.0 2>&1 | head -n 4; cat /sys/bus/pci/devices/0000:01:00.0/current_link_speed
+    why: Check whether anything still answers at the card's address on the bus.
+    expect: ["Unknown header type 7f", "Unknown"]
+    found: "Nothing answers. The configuration space reads back all ones (header type 7f) and the link speed is unknown."
+  - cmd: grep -v " 0$" /sys/bus/pci/devices/0000:01:00.0/aer_dev_correctable; echo "fatal:"; grep -v " 0$" /sys/bus/pci/devices/0000:01:00.0/aer_dev_fatal
+    why: Count the link errors the kernel corrected before the drop.
+    expect: ["BadTLP 7", "RxErr 3"]
+    found: "Ten corrected link-layer errors (bad packets and receiver errors) and no fatal ones. The link was degrading, then it went."
+  - cmd: tail -n 9 runs/vit_b16/train.log | cut -c1-150
+    why: Read what the training job itself reported, and when.
+    expect: ["CUDA error"]
+    found: "The run was healthy until the same second as Xid 79, then died with a generic CUDA error. The application is a victim here."
+  - cmd: grep -B3 -m1 "Unknown Error" /var/log/desktop-blackbox.log | cut -c1-96
+    why: Rule out heat and overload using the machine's black-box logger.
+    expect: ["7\\d, 2\\d\\d\\.\\d+ W, P2"]
+    found: "About 76 C and 210 W in the last readings before the loss. Those are normal full-load figures for this card, so it is not overheating."
+  # Reads the real rotated logs of this machine. Drop this step once the 2026-11-19 entry has rotated out.
+  - cmd: zgrep -h "NVRM. Xid" /var/log/kern.log.*.gz | cut -c1-120 | tail -n 2
+    why: Find out whether this has happened before.
+    expect: ["79, GPU has fallen off the bus"]
+    found: "The same Xid 79 a month earlier, also under full load. It recurs."
+  - cmd: sudo reboot
+    why: Xid 154 says only a reboot brings the GPU back. That recovers the machine; it does not repair it.
+    wait_s: 24
+    found: "The machine goes down and is back about 20 seconds later."
+  - cmd: nvidia-smi --query-gpu=name,temperature.gpu,power.draw,pcie.link.gen.current --format=csv; grep -c -v " 0$" /sys/bus/pci/devices/0000:01:00.0/aer_dev_correctable
+    why: Confirm the card came back, and what state it is in.
+    expect: ["RTX 4070 SUPER"]
+    found: "The card is back and idle, counters at zero. The cause is still there. Power off, reseat the card and its power cable, then watch the error counters under load. If they return, replace the card."
+diagnosis:
+  category: hardware_pcie_or_power
+  component: pcie_link
+  xids: [79, 154]
+  action: reseat_and_check_power_then_rma
+  summary: >-
+    The GPU dropped off the PCIe bus (Xid 79) after fifteen minutes of corrected link errors that grew more frequent.
+    The training job died as a result. Temperature and power were normal, and the same Xid occurred a month ago, so this is a
+    recurring fault in the physical link or the card's power feed. A reboot brings the card back but does not fix it.

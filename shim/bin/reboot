@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+import os, sys, time
+sys.path.insert(0, os.environ["TWIN_REPO"])
+from twin import ctl
+
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+if name in ("poweroff", "halt") or (name == "shutdown" and "-r" not in args and "--reboot" not in args):
+    if name == "shutdown" and "-c" in args:
+        sys.exit(0)
+    sys.stderr.write("twin: powering the machine off is not available; use reboot\n")
+    sys.exit(1)
+ctl.finish(ctl.request("reboot"))

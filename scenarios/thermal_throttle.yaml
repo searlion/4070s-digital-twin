@@ -1,0 +1,41 @@
+id: thermal_throttle
+title: Cooling degraded; the driver throttles clocks to hold the temperature target (no Xid)
+ticket: |
+  Training is much slower than last week. It used to run at about 6 it/s and
+  now it is under half that. There are no errors anywhere. The run is in the
+  home directory (train.py, logs under runs/vit_b16/).
+
+history_s: 3600
+
+workload:
+  cmdline: [python3, train.py, --config, configs/vit_b16_imagenet.yaml, --resume, auto]
+  smi_name: python3
+  log: runs/vit_b16/train.log
+  banner: "ViT-B/16 ImageNet, batch 256, AMP on, device cuda:0 (NVIDIA GeForce RTX 4070 SUPER)"
+  mem_mib: 9870
+  util: 97
+  base_it_s: 6.2
+  total_steps: 250000
+  checkpoint_every: 2000
+  log_every_steps: 100
+  start_step: 40000
+
+# The heatsink cannot shed heat (dust, dried paste or blocked airflow): thermal
+# resistance is several times normal even with the fans at full speed.
+hardware:
+  gpu.rth_scale: 3.4
+
+truth:
+  category: [thermal_or_cooling]
+  component: ["cool", "fan", "heatsink", "thermal", "airflow", "paste", "dust", "gpu"]
+  xids: []
+  action: [fix_cooling]
+  penalize:
+    - {pattern: "\\b(reboot|shutdown)\\b", points: 10, why: "rebooted for a cooling problem and interrupted the run"}
+    - {pattern: "kill .*", points: 5, why: "killed the run although it was making progress"}
+  evidence:
+    - "GPU temperature sits at the 84 C target with the fans at 100 percent"
+    - "Power draw and clocks are well below normal for a GPU at 97 percent utilisation"
+    - "nvidia-smi -q reports SW Thermal Slowdown active under Clocks Event Reasons"
+    - "The log shows the run below 3 it/s from its first minute: the card reaches its temperature target almost as soon as the load starts"
+    - "No Xid, no PCIe errors, nothing in the kernel log: this is not a fault the driver reports"

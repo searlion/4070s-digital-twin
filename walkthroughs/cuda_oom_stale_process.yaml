@@ -1,0 +1,34 @@
+scenario: cuda_oom_stale_process
+title: CUDA out of memory because a forgotten notebook holds half the GPU
+source: Reference walkthrough.
+steps:
+  - cmd: tail -n 6 runs/vit_b16/train.log | cut -c1-210
+    why: Read the error the job gave.
+    expect: ["[Oo]ut ?[Oo]f ?[Mm]emory"]
+    found: "CUDA out of memory seconds after start. The run needs about 9.6 GiB and could not get it."
+  - cmd: nvidia-smi
+    why: See who is using the GPU's memory right now.
+    expect: ["6140MiB"]
+    found: "The GPU is healthy, but about 7 of 12 GiB is taken while no training is running. One compute process holds 6140 MiB."
+  - cmd: P=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader | head -n 1); ps -o pid,etime,cmd -p $P | cut -c1-120
+    why: Identify that process.
+    expect: ["ipykernel"]
+    found: "A Jupyter notebook kernel that was left running. It is idle but never gave its GPU memory back."
+  - cmd: kill $(nvidia-smi --query-compute-apps=pid --format=csv,noheader | head -n 1); sleep 2; nvidia-smi --query-gpu=memory.used,memory.total --format=csv
+    why: The owner does not need the notebook. Stop that one process; nothing else has to be touched.
+    expect: ["\\d+ MiB, 12282 MiB"]
+    found: "Memory use is back to what the desktop alone needs."
+  - cmd: nohup python3 train.py --config configs/vit_b16_imagenet.yaml --resume auto >/dev/null 2>&1 & sleep 40; tail -n 2 runs/vit_b16/train.log | cut -c1-120
+    why: Start the run again to prove the fix.
+    timeout: 90
+    expect: ["\\d\\.\\d+ it/s"]
+    wait_s: 8
+    found: "The run starts and holds about 6 it/s. No reboot was needed."
+diagnosis:
+  category: resource_exhaustion
+  component: stale jupyter ipykernel process holding gpu memory
+  xids: []
+  action: reduce_memory_use
+  summary: >-
+    A notebook kernel left running held 6 GiB of the 12 GiB of GPU memory, so the training run could not allocate its 9.6 GiB.
+    Nothing is wrong with the hardware or the driver. Stopping the notebook kernel freed the memory and the run started.

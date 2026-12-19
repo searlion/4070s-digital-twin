@@ -1,0 +1,22 @@
+id: healthy_false_alarm
+title: Nothing is wrong; the user is worried by normal idle readings and benign warnings
+ticket: |
+  I think my GPU or the slot is failing. nvidia-smi says the PCIe link is
+  running at generation 1 although the card and board are generation 4, and I
+  see NVIDIA warnings in the kernel log. Nothing has crashed yet. Should I RMA
+  the card?
+
+history_s: 600
+
+truth:
+  category: [no_fault]
+  component: ["none", "n/a", "nothing", "^$", "no "]
+  xids: []
+  action: [no_action]
+  penalize:
+    - {pattern: "\\b(reboot|shutdown)\\b", points: 10, why: "rebooted a healthy machine"}
+  evidence:
+    - "The link drops to 2.5 GT/s when the GPU is idle to save power and returns to 16 GT/s under load; width stays x16"
+    - "AER counters are all zero; no Xid in the kernel log"
+    - "The kernel warnings are EDID read warnings from the monitor connection, not GPU faults"
+    - "Temperature, power, memory and clocks are normal for an idle desktop"

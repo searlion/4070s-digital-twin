@@ -1,0 +1,46 @@
+scenario: xid79_watchdog_reboot
+title: Xid 79 replayed from this machine's real logs, ending in a watchdog reboot
+source: Reference walkthrough. The kernel lines are the real ones this machine logged on 2026-11-19.
+steps:
+  - cmd: uptime; journalctl --list-boots --no-pager | tail -n 2 | cut -c1-110
+    why: The machine restarted by itself. First find out when, and how the last boot ended.
+    expect: ["up \\d+ min"]
+    found: "The machine has been up for a few minutes only. The boot before it ended abruptly."
+  - cmd: journalctl -k -b -1 --no-pager | grep "NVRM. Xid" | cut -c1-170
+    why: Look at the last things the kernel logged in that boot.
+    expect: ["79, GPU has fallen off the bus", "154"]
+    found: "Xid 79: the GPU fell off the bus. Xid 154 follows with the recovery action, node reboot required."
+  - cmd: journalctl -k -b -1 --no-pager | tail -n 420 | grep -c NVRM; journalctl -k -b -1 --no-pager | grep -cE "AER. (Multiple )?Corrected|PCIe Bus Error"
+    why: Measure the driver's reaction, and check whether the link gave any warning first.
+    expect: ["3\\d\\d\\n0"]
+    found: "More than 300 driver error lines in the final second, and not one PCIe link error before them. This drop came without warning."
+  - cmd: journalctl -t xid-watchdog --no-pager | tail -n 3 | cut -c1-150
+    why: Find what restarted the machine.
+    expect: ["forcing reboot now"]
+    found: "The owner's xid-watchdog service saw Xid 79 and forced a reboot one second later. The reboot is a consequence of the fault."
+  - cmd: awk '{split($2,a,":"); t=a[1]*3600+a[2]*60+a[3]; if (NR>1 && t-p>90) {print prev; print $0} p=t; prev=$0}' /var/log/desktop-blackbox.log | tail -n 2 | cut -c1-96
+    why: Rule out heat and overload using the black-box logger's last reading before the gap.
+    expect: ["7\\d, 2\\d\\d\\.\\d+ W, P2"]
+    found: "About 76 C and 210 W at full load, then a gap of three and a half minutes. Normal figures: not heat, not an overload."
+  - cmd: tail -n 2 runs/vit_b16/train.log | cut -c1-120
+    why: See how the training job ended.
+    expect: ["it/s"]
+    found: "The log just stops in the middle of the run. No error and no traceback: the process never had time to write one."
+  # Reads the real rotated logs of this machine. Drop this step once the 2026-11-19 entry has rotated out.
+  - cmd: zgrep -h "NVRM. Xid" /var/log/kern.log.*.gz | cut -c1-120 | tail -n 2
+    why: Find out whether this has happened before.
+    expect: ["79, GPU has fallen off the bus"]
+    found: "The same Xid 79 a month earlier under the same kind of load. It recurs."
+  - cmd: nvidia-smi --query-gpu=name,temperature.gpu,power.draw,pcie.link.gen.current --format=csv
+    why: Check the card's state now.
+    expect: ["RTX 4070 SUPER"]
+    found: "Healthy and idle. Starting the run again as it is will most likely repeat the drop under load. Reseat the card and its power cable first, and replace the card if it happens again."
+diagnosis:
+  category: hardware_pcie_or_power
+  component: gpu0 pcie link or power feed
+  xids: [79, 154]
+  action: reseat_and_check_power_then_rma
+  summary: >-
+    The GPU fell off the PCIe bus at full load (Xid 79). The xid-watchdog service then forced the reboot the user saw.
+    Temperature and power were normal beforehand and there were no link errors first. It has happened before, so the run
+    should not simply be restarted: reseat the card and power cable, and replace the card if it recurs.

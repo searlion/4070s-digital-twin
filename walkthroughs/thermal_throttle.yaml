@@ -1,0 +1,36 @@
+scenario: thermal_throttle
+title: Training at half speed because the GPU cooler cannot keep up
+source: Reference walkthrough.
+steps:
+  - cmd: tail -n 3 runs/vit_b16/train.log | cut -c1-120
+    why: Confirm the complaint and put a number on it.
+    expect: ["[23]\\.\\d+ it/s"]
+    found: "The run is alive but under 3 it/s, less than half of its usual 6.2."
+  - cmd: nvidia-smi
+    why: Look at the GPU while the job is running.
+    expect: ["8[2-6]C"]
+    found: "84 C with the fans near 100 percent, yet only about 100 W at 97 percent utilisation. A healthy card draws about 210 W at this load."
+  - cmd: nvidia-smi -q | grep -A 9 "Clocks Event Reasons" | grep -vE "N/A|Not Active"
+    why: Ask the driver why the clocks are low.
+    expect: ["SW Thermal Slowdown\\s+: Active"]
+    found: "Software thermal slowdown is active. The driver is holding the clocks down to keep the card at its temperature target."
+  - cmd: head -n 5 runs/vit_b16/train.log | cut -c1-120
+    why: Check whether the run was ever fast since it was last started.
+    expect: ["step 40100/250000 .* [12]\\.\\d+ it/s"]
+    found: "No. It is below 3 it/s from the first minute: with this cooler the card reaches its temperature limit almost as soon as the load starts."
+  - cmd: dmesg -T | grep -cE "NVRM. Xid|AER. (Multiple )?Correct|PCIe Bus Error"; echo "Xid and PCIe error lines in the kernel log"
+    why: Rule out a fault the driver or the bus would report.
+    expect: ["^0\\n"]
+    found: "None. The driver does not treat throttling as an error, so the kernel log stays clean."
+  - cmd: nvidia-smi dmon -c 3
+    why: Watch a few seconds to see whether it is steady.
+    expect: ["gpu"]
+    found: "Steady. The cooler cannot shed the heat even with the fans flat out: dust, dried thermal paste or blocked airflow. Clean and repaste; do not interrupt the run for a reboot."
+diagnosis:
+  category: thermal_or_cooling
+  component: gpu cooling (heatsink, paste, airflow)
+  xids: []
+  action: fix_cooling
+  summary: >-
+    The GPU sits at its 84 C target with the fans at maximum and draws half its normal power: the driver has software thermal
+    slowdown active and is lowering the clocks. No Xid and no bus errors. The cooler is not removing heat as it used to.
